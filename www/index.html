@@ -1,0 +1,1367 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Read It Out</title>
+<style>
+/* Layout: one narrow column. Text frame and transport first, then voice, reading style, and background settings. No web fonts or network calls, so it runs offline. */
+:root {
+  --bg: #EDF1F3;
+  --surface: #FFFFFF;
+  --fg: #14212A;
+  --muted: #55646E;
+  --line: #CBD5DB;
+  --accent: #0B6B66;
+  --accent-fg: #FFFFFF;
+  --sent: #D7ECE9;
+  --warn: #9A4B00;
+  --rec: #B3261E;
+  --font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0E1518;
+    --surface: #162126;
+    --fg: #E6EEF1;
+    --muted: #93A4AD;
+    --line: #2A3A41;
+    --accent: #4FD1C5;
+    --accent-fg: #062321;
+    --sent: #1C3A3B;
+    --warn: #F0B26B;
+    --rec: #FF8A80;
+  }
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.5;
+  padding-top: max(20px, env(safe-area-inset-top, 0px));
+  padding-bottom: max(32px, env(safe-area-inset-bottom, 0px));
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.wrap { max-width: 46rem; margin: 0 auto; display: grid; gap: 16px; }
+.wrap > * { min-width: 0; }
+
+h1 { font-weight: 800; font-size: clamp(1.6rem, 6vw, 2.1rem); letter-spacing: -0.015em; line-height: 1.15; margin: 0; }
+.sub { margin: 6px 0 0; color: var(--muted); }
+
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: grid; gap: 14px; }
+.card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.label, .field-name {
+  margin: 0;
+  font-weight: 700;
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.count { color: var(--muted); font-size: 0.9rem; font-variant-numeric: tabular-nums; margin-right: 4px; }
+
+.btn {
+  font: inherit;
+  color: var(--fg);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  min-height: 44px;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.btn:hover:not(:disabled) { border-color: var(--accent); }
+.btn:disabled { opacity: 0.45; cursor: default; }
+.btn-small { min-height: 36px; padding: 0 12px; font-size: 0.9rem; }
+.btn-primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 700; min-height: 52px; padding: 0 18px; border-radius: 10px; flex: 1 1 7rem; }
+.btn-primary:hover:not(:disabled) { filter: brightness(1.08); }
+.btn-icon { min-height: 52px; min-width: 52px; padding: 0; }
+.btn-mic { flex: 1 1 100%; min-height: 48px; color: var(--accent); border-color: var(--accent); font-weight: 700; }
+.btn-mic.on { background: var(--rec); border-color: var(--rec); color: #fff; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* Fixed-height scroll frame: the text box and the reading view share it. */
+.frame {
+  display: block;
+  width: 100%;
+  height: clamp(12rem, 40vh, 22rem);
+  overflow-y: auto;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px;
+  font-family: var(--font);
+  font-size: 1.1rem;
+  line-height: 1.7;
+}
+textarea.frame { resize: none; }
+.reader { white-space: pre-wrap; overflow-wrap: anywhere; }
+.seg { cursor: pointer; border-radius: 4px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.seg.done { color: var(--muted); }
+.seg.active { background: var(--sent); color: var(--fg); }
+mark { background: var(--accent); color: var(--accent-fg); border-radius: 3px; padding: 0 2px; }
+
+.heard { margin: 0; padding: 8px 12px; background: var(--sent); border-radius: 8px; min-height: 2.2em; color: var(--fg); }
+.hint { margin: -6px 0 0; color: var(--muted); font-size: 0.9rem; }
+.transport { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.status { margin: 0; color: var(--muted); font-size: 0.95rem; font-variant-numeric: tabular-nums; min-height: 1.5em; }
+
+.field { display: grid; gap: 8px; min-width: 0; }
+.field-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.field-val { font-variant-numeric: tabular-nums; font-weight: 700; }
+.settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 18px 24px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--line); border-radius: 999px; min-height: 40px; padding: 0 16px; cursor: pointer; }
+.chip[aria-checked="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 700; }
+select { font: inherit; width: 100%; min-height: 44px; padding: 0 10px; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+input[type="range"] { width: 100%; accent-color: var(--accent); min-height: 32px; }
+.switch { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
+.switch input { width: 22px; height: 22px; accent-color: var(--accent); flex: none; }
+
+.notice { border: 1px solid var(--warn); color: var(--warn); border-radius: 8px; padding: 10px 14px; margin: 0; }
+.foot { color: var(--muted); font-size: 0.9rem; margin: 0; }
+.pack { display: grid; gap: 10px; padding: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+.pack-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+progress { width: 100%; height: 10px; accent-color: var(--accent); }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header>
+    <h1>Read It Out</h1>
+    <p class="sub">Paste text and hear it read aloud, or speak and watch it turn into text.</p>
+  </header>
+
+  <p id="unsupported" class="notice" hidden>This device cannot speak text. Open the page in Chrome, Edge or Safari, or use the Android app.</p>
+
+  <section class="card" aria-label="Text and playback">
+    <div class="card-head">
+      <label class="label" for="txt">Text</label>
+      <div class="tools">
+        <span id="count" class="count"></span>
+        <button id="pasteBtn" class="btn btn-small" type="button">Paste</button>
+        <button id="openBtn" class="btn btn-small" type="button">Open .txt</button>
+        <button id="clearBtn" class="btn btn-small" type="button">Clear</button>
+        <input id="file" type="file" accept=".txt,text/plain" hidden>
+      </div>
+    </div>
+
+    <textarea id="txt" class="frame" spellcheck="true" placeholder="Paste or type something to read aloud."></textarea>
+    <div id="reader" class="frame reader" role="region" aria-label="Reading view" hidden></div>
+    <p id="heard" class="heard" aria-live="polite" hidden></p>
+    <p id="hint" class="hint" hidden>Sample text. Replace it with your own.</p>
+
+    <div class="transport">
+      <button id="prev" class="btn btn-icon" type="button" aria-label="Previous" disabled>
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>
+      </button>
+      <button id="play" class="btn btn-primary" type="button">
+        <svg id="iPlay" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
+        <svg id="iPause" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" hidden><path fill="currentColor" d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>
+        <span id="playLabel">Read aloud</span>
+      </button>
+      <button id="next" class="btn btn-icon" type="button" aria-label="Next" disabled>
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M16 5h2v14h-2zM4 5l11 7L4 19z"/></svg>
+      </button>
+      <button id="stop" class="btn btn-icon" type="button" aria-label="Stop and edit text" disabled>
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M6 6h12v12H6z"/></svg>
+      </button>
+      <button id="micBtn" class="btn btn-mic" type="button">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11z"/></svg>
+        <span id="micLabel">Listen and transcribe</span>
+      </button>
+    </div>
+    <p id="status" class="status" aria-live="polite"></p>
+  </section>
+
+  <section class="card" aria-label="Voice">
+    <h2 class="label">Voice</h2>
+    <div class="field">
+      <span id="srcLbl" class="field-name">Voices from</span>
+      <div id="srcChips" class="chips" role="radiogroup" aria-labelledby="srcLbl">
+        <button type="button" role="radio" class="chip" data-src="app" aria-checked="false">App voices</button>
+        <button type="button" role="radio" class="chip" data-src="phone" aria-checked="true">Phone voices</button>
+      </div>
+    </div>
+    <div id="pack" class="pack">
+      <p id="packText" class="foot">Checking for app voices…</p>
+      <progress id="packBar" max="100" value="0" hidden></progress>
+      <div class="pack-actions">
+        <button id="packBtn" class="btn" type="button" hidden>Download app voices</button>
+        <button id="packDel" class="btn btn-small" type="button" hidden>Remove app voices</button>
+      </div>
+    </div>
+    <div class="field">
+      <span id="styleLbl" class="field-name">Style</span>
+      <div id="styleChips" class="chips" role="radiogroup" aria-labelledby="styleLbl">
+        <button type="button" role="radio" class="chip" data-style="any" aria-checked="true">Any</button>
+        <button type="button" role="radio" class="chip" data-style="female" aria-checked="false">Female</button>
+        <button type="button" role="radio" class="chip" data-style="male" aria-checked="false">Male</button>
+        <button type="button" role="radio" class="chip" data-style="child" aria-checked="false">Child</button>
+      </div>
+    </div>
+    <div class="field">
+      <label class="field-name" for="accent">Accent or language</label>
+      <select id="accent"></select>
+    </div>
+    <div class="field">
+      <label class="field-name" for="voice">Voice</label>
+      <select id="voice"></select>
+    </div>
+    <p id="voiceNote" class="foot" hidden></p>
+    <p id="noVoices" class="foot" hidden>No voices found yet. On Android they come from the phone's text-to-speech settings, where you can also download more.</p>
+    <div><button id="previewBtn" class="btn btn-small" type="button">Hear this voice</button></div>
+  </section>
+
+  <section class="card" aria-label="Reading style">
+    <h2 class="label">Reading</h2>
+    <div class="field">
+      <span id="byLbl" class="field-name">Read by</span>
+      <div id="byChips" class="chips" role="radiogroup" aria-labelledby="byLbl">
+        <button type="button" role="radio" class="chip" data-by="sentence" aria-checked="true">Sentence</button>
+        <button type="button" role="radio" class="chip" data-by="paragraph" aria-checked="false">Paragraph</button>
+        <button type="button" role="radio" class="chip" data-by="line" aria-checked="false">Line</button>
+        <button type="button" role="radio" class="chip" data-by="whole" aria-checked="false">Whole text</button>
+      </div>
+      <p id="byNote" class="foot"></p>
+    </div>
+    <div class="settings">
+      <div class="field">
+        <div class="field-row"><label class="field-name" for="pause">Pause between pieces</label><span id="pauseVal" class="field-val"></span></div>
+        <input id="pause" type="range" min="0" max="1500" step="50" value="250">
+      </div>
+      <div class="field">
+        <div class="field-row"><label class="field-name" for="rate">Speed</label><span id="rateVal" class="field-val"></span></div>
+        <input id="rate" type="range" min="0.5" max="2" step="0.1" value="1">
+      </div>
+      <div class="field">
+        <div class="field-row"><label class="field-name" for="pitch">Pitch</label><span id="pitchVal" class="field-val"></span></div>
+        <input id="pitch" type="range" min="0.5" max="2" step="0.1" value="1">
+      </div>
+      <div class="field">
+        <div class="field-row"><label class="field-name" for="vol">Volume</label><span id="volVal" class="field-val"></span></div>
+        <input id="vol" type="range" min="0" max="1" step="0.05" value="1">
+      </div>
+    </div>
+  </section>
+
+  <section class="card" aria-label="Listening and background">
+    <h2 class="label">Listening and background</h2>
+    <div class="field">
+      <label class="field-name" for="dictLang">Dictation language</label>
+      <select id="dictLang"></select>
+    </div>
+    <label class="switch"><input id="keepBg" type="checkbox"><span>Keep reading with the screen off</span></label>
+    <p id="bgNote" class="foot"></p>
+    <label class="switch"><input id="keepAwake" type="checkbox"><span>Keep the screen on while reading</span></label>
+    <p id="engineLine" class="foot"></p>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  /* PURE:START */
+  const hasWord = (t, s) => /[\p{L}\p{N}]/u.test(t.slice(s.start, s.end));
+
+  const trimRange = (t, a, b) => {
+    while (a < b && /\s/.test(t[a])) a++;
+    while (b > a && /\s/.test(t[b - 1])) b--;
+    return { start: a, end: b };
+  };
+
+  /* Sentences inside t[from, to). Pieces longer than maxLen are broken at the next comma, semicolon or space. */
+  const sentenceSegs = (t, from, to, maxLen) => {
+    const out = [];
+    let i = from;
+    while (i < to) {
+      while (i < to && /\s/.test(t[i])) i++;
+      if (i >= to) break;
+      const start = i;
+      while (i < to) {
+        const c = t[i];
+        if (c === '\n') break;
+        if (c === '.' || c === '!' || c === '?') {
+          if (c === '.' && /\d/.test(t[i - 1] || '') && /\d/.test(t[i + 1] || '')) { i++; continue; }
+          while (i < to && '.!?'.includes(t[i])) i++;
+          while (i < to && '"\'”’)]'.includes(t[i])) i++;
+          break;
+        }
+        i++;
+        if (i - start >= maxLen && (c === ',' || c === ';' || c === ' ')) break;
+      }
+      out.push(trimRange(t, start, i));
+    }
+    return out;
+  };
+
+  const paragraphSegs = (t) => {
+    const re = /\n[ \t\r]*\n/g;
+    const out = [];
+    let last = 0;
+    let m;
+    while ((m = re.exec(t))) {
+      out.push(trimRange(t, last, m.index));
+      last = m.index + m[0].length;
+    }
+    out.push(trimRange(t, last, t.length));
+    return out;
+  };
+
+  const lineSegs = (t) => {
+    const out = [];
+    let last = 0;
+    for (let i = 0; i <= t.length; i++) {
+      if (i === t.length || t[i] === '\n') { out.push(trimRange(t, last, i)); last = i + 1; }
+    }
+    return out;
+  };
+
+  /* Break a long piece into chunks of whole sentences, each at most cap characters where possible. */
+  const chunkBySentence = (t, s, cap) => {
+    const subs = sentenceSegs(t, s.start, s.end, cap).filter((x) => hasWord(t, x));
+    const out = [];
+    let cur = null;
+    for (const x of subs) {
+      if (cur && x.end - cur.start <= cap) cur.end = x.end;
+      else { if (cur) out.push(cur); cur = { start: x.start, end: x.end }; }
+    }
+    if (cur) out.push(cur);
+    return out;
+  };
+
+  const segment = (t, mode, cap) => {
+    let base;
+    if (mode === 'paragraph') base = paragraphSegs(t);
+    else if (mode === 'line') base = lineSegs(t);
+    else if (mode === 'whole') base = [trimRange(t, 0, t.length)];
+    else base = sentenceSegs(t, 0, t.length, 200);
+    base = base.filter((s) => hasWord(t, s));
+    if (mode === 'sentence') return base;
+    const out = [];
+    base.forEach((s) => {
+      if (s.end - s.start <= cap) out.push(s);
+      else chunkBySentence(t, s, cap).forEach((c) => out.push(c));
+    });
+    return out;
+  };
+
+  /* Voice names rarely say gender outright, so this is a best guess from the name. */
+  const FEMALE_NAMES = 'zira|hazel|susan|heera|catherine|linda|eva|aria|jenny|michelle|emily|libby|sonia|natasha|clara|mia|samantha|karen|moira|tessa|veena|victoria|allison|ava|fiona|kate|serena|amelie|joana|paulina|monica|luciana|ioana|ezinne|elsa|jane|nancy|sara|emma|amy|joanna|salli|kendra|kimberly|ivy|raveena|aditi|nicole|olivia|zoe|ruth|ana|lupe|helena|laura|paola|sabina';
+  const MALE_NAMES = 'david|mark|george|james|richard|ryan|guy|davis|alex|daniel|fred|oliver|thomas|arthur|rishi|tom|jorge|diego|juan|luca|henri|abeo|brian|matthew|joey|justin|kevin|russell|geraint|lee';
+  const FEMALE_RE = new RegExp('(^|[^a-z])female|\\b(' + FEMALE_NAMES + ')\\b', 'i');
+  const MALE_RE = new RegExp('(^|[^a-z])male|\\b(' + MALE_NAMES + ')\\b', 'i');
+  const genderOf = (name) => {
+    const n = String(name || '');
+    if (/\b(child|kid|kids|junior)\b/i.test(n)) return 'child';
+    if (FEMALE_RE.test(n)) return 'female';
+    if (MALE_RE.test(n)) return 'male';
+    return 'unknown';
+  };
+  /* Rough word timing for app voices: each word's share of the audio follows its length, with longer waits after commas and full stops. */
+  const wordTimeline = (str) => {
+    const words = [];
+    const cum = [];
+    const re = /\S+/g;
+    let m;
+    let total = 0;
+    while ((m = re.exec(str))) {
+      words.push({ s: m.index, l: m[0].length });
+      cum.push(total);
+      total += m[0].length + 1 + (/[.!?]["')\]”’]*$/.test(m[0]) ? 8 : /[,;:]$/.test(m[0]) ? 4 : 0);
+    }
+    return { words, cum, total };
+  };
+  const wordAt = (tl, f, from) => {
+    let k = Math.max(0, from);
+    while (k + 1 < tl.words.length && tl.cum[k + 1] <= f) k++;
+    return k;
+  };
+  /* PURE:END */
+
+  const SAMPLE = "Before any work starts on a circuit, isolate it at the distribution board and lock it off. Fit your own padlock and keep the key in your pocket. Test the conductors with a proven voltage tester, then check the tester on a known live source. Only after both checks pass is the circuit safe to touch.\n\nIf anyone is unsure which breaker feeds which circuit, stop and ask. A five minute delay is better than an injury.";
+  const PREVIEW_LINE = 'Hello, this is how I sound.';
+
+  const $ = (id) => document.getElementById(id);
+  const txt = $('txt'), reader = $('reader'), heard = $('heard'), hint = $('hint');
+  const countEl = $('count'), statusEl = $('status');
+  const play = $('play'), prev = $('prev'), next = $('next'), stopBtn = $('stop'), micBtn = $('micBtn');
+  const iPlay = $('iPlay'), iPause = $('iPause'), playLabel = $('playLabel'), micLabel = $('micLabel');
+  const pasteBtn = $('pasteBtn'), openBtn = $('openBtn'), clearBtn = $('clearBtn'), fileIn = $('file');
+  const accentSel = $('accent'), voiceSel = $('voice'), voiceNote = $('voiceNote'), noVoices = $('noVoices'), previewBtn = $('previewBtn');
+  const styleChips = $('styleChips'), byChips = $('byChips'), byNote = $('byNote');
+  const pauseIn = $('pause'), rateIn = $('rate'), pitchIn = $('pitch'), volIn = $('vol');
+  const pauseVal = $('pauseVal'), rateVal = $('rateVal'), pitchVal = $('pitchVal'), volVal = $('volVal');
+  const dictSel = $('dictLang'), keepBg = $('keepBg'), keepAwake = $('keepAwake'), bgNote = $('bgNote'), engineLine = $('engineLine');
+  const srcChips = $('srcChips'), pack = $('pack'), packText = $('packText'), packBar = $('packBar'), packBtn = $('packBtn'), packDel = $('packDel');
+
+  /* Environment: native Capacitor plugins when running as the Android app, browser APIs otherwise. */
+  const Cap = window.Capacitor;
+  const native = !!(Cap && typeof Cap.isNativePlatform === 'function' && Cap.isNativePlatform());
+  const plug = (name) => {
+    try {
+      if (!native) return null;
+      if (typeof Cap.isPluginAvailable === 'function' && !Cap.isPluginAvailable(name)) return null;
+      if (Cap.Plugins && Cap.Plugins[name]) return Cap.Plugins[name];
+      return typeof Cap.registerPlugin === 'function' ? Cap.registerPlugin(name) : null;
+    } catch (e) { return null; }
+  };
+  const nTTS = plug('TextToSpeech');
+  const nSTT = plug('SpeechRecognition');
+  const nBG = plug('BackgroundMode');
+  const synth = window.speechSynthesis;
+  const webTTS = !!synth && typeof window.SpeechSynthesisUtterance === 'function';
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+  const useNativeTTS = !!nTTS;
+  const ttsOK = useNativeTTS || webTTS;
+  const sttOK = !!nSTT || !!SR;
+
+  /* Saved settings */
+  const KEY = 'readitout.v2';
+  const loadPrefs = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { return {}; } };
+  const prefs = loadPrefs();
+
+  const DICT_LANGS = [
+    ['en-NG', 'English (Nigeria)'], ['en-GB', 'English (UK)'], ['en-US', 'English (US)'], ['en-AU', 'English (Australia)'],
+    ['en-IN', 'English (India)'], ['en-ZA', 'English (South Africa)'], ['fr-FR', 'French'], ['es-ES', 'Spanish'], ['pt-BR', 'Portuguese (Brazil)']
+  ];
+  const navLang = String(navigator.language || 'en-US').replace('_', '-');
+  const defaultDict = DICT_LANGS.some((d) => d[0] === navLang) ? navLang : 'en-US';
+
+  let text = typeof prefs.text === 'string' ? prefs.text : SAMPLE;
+  let rate = Number(prefs.rate) || 1;
+  let pitch = Number(prefs.pitch) || 1;
+  let vol = typeof prefs.vol === 'number' ? prefs.vol : 1;
+  let pauseMs = typeof prefs.pauseMs === 'number' ? prefs.pauseMs : 250;
+  let readBy = ['sentence', 'paragraph', 'line', 'whole'].includes(prefs.readBy) ? prefs.readBy : 'sentence';
+  let vstyle = ['any', 'female', 'male', 'child'].includes(prefs.vstyle) ? prefs.vstyle : 'any';
+  let accent = typeof prefs.accent === 'string' ? prefs.accent : '';
+  let packInstalled = false;
+  try { packInstalled = localStorage.getItem('readitout.pack') === '1'; } catch (e) { /* storage unavailable */ }
+  let vsrc = prefs.vsrc === 'phone' || prefs.vsrc === 'app' ? prefs.vsrc : (packInstalled ? 'app' : 'phone');
+  let voiceIdApp = typeof prefs.voiceApp === 'string' ? prefs.voiceApp : 'af_heart';
+  let voiceIdPhone = typeof prefs.voicePhone === 'string' ? prefs.voicePhone : (typeof prefs.voice === 'string' ? prefs.voice : '');
+  let voiceId = vsrc === 'app' ? voiceIdApp : voiceIdPhone;
+  const canSpeak = () => (vsrc === 'app' ? !!window.KokoroEngine : ttsOK);
+  let dictLang = typeof prefs.dictLang === 'string' ? prefs.dictLang : defaultDict;
+  let childShift = false;
+
+  let segs = [];
+  let segEls = [];
+  let idx = 0;
+  let mode = 'idle';
+  let runId = 0;
+  let msg = '';
+  let voices = [];
+  let saveTimer = 0;
+
+  const save = () => {
+    try {
+      localStorage.setItem(KEY, JSON.stringify({
+        text, rate, pitch, vol, pauseMs, readBy, vstyle, accent, vsrc, voiceApp: voiceIdApp, voicePhone: voiceIdPhone, dictLang,
+        keepBg: keepBg.checked, keepAwake: keepAwake.checked
+      }));
+    } catch (e) { /* storage unavailable */ }
+  };
+  const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(save, 400); };
+
+  const capFor = () => (vsrc === 'app' ? 300 : useNativeTTS ? 3500 : 900);
+  const UNITS = { sentence: 'sentence', paragraph: 'paragraph', line: 'line', whole: 'part' };
+  const BY_NOTES = {
+    sentence: 'One sentence at a time. Best for following along.',
+    paragraph: 'Each paragraph in one breath, for a smoother flow.',
+    line: 'Each line on its own. Good for lists.',
+    whole: 'The whole text as one piece. The voice sets its own pacing.'
+  };
+
+  const wordsIn = (s) => (s.trim() ? s.trim().split(/\s+/).length : 0);
+  const remainingSeconds = (k) => {
+    let w = 0;
+    for (let i = k; i < segs.length; i++) w += wordsIn(text.slice(segs[i].start, segs[i].end));
+    return (w / (170 * rate)) * 60;
+  };
+  const fmt = (s) => (s < 45 ? `${Math.max(5, Math.round(s / 5) * 5)} s` : `${Math.max(1, Math.round(s / 60))} min`);
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+  /* ---------- Voices ---------- */
+  const normLang = (l) => String(l || 'und').replace('_', '-');
+  const accentLabel = (code) => {
+    try { return new Intl.DisplayNames(['en'], { type: 'language', languageDisplay: 'standard' }).of(code) || code; }
+    catch (e) {
+      try { return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) || code; } catch (e2) { return code; }
+    }
+  };
+  const gOf = (v) => v.gender || genderOf(v.name);
+  const labelFor = (v) => {
+    if (v.app) return `${v.name} · ${v.gender}${accent ? '' : ` · ${v.lang === 'en-GB' ? 'UK' : 'US'}`}`;
+    let base = v.name;
+    const m = /^([a-z]{2,3})[-_]([a-z]{2,3})(?:-x-([a-z0-9]+))?#(male|female)_(\d+)/i.exec(v.name);
+    if (m) base = `${m[4][0].toUpperCase()}${m[4].slice(1).toLowerCase()} ${m[5]}`;
+    if (!accent) base += ` (${v.lang})`;
+    return base + (v.local ? '' : ' · online');
+  };
+  const rankVoice = (v) => {
+    const l = v.lang.toLowerCase();
+    const nav = navLang.toLowerCase();
+    if (l === 'en-ng') return 0;
+    if (l === nav) return 1;
+    if (l.slice(0, 2) === nav.slice(0, 2)) return 2;
+    if (l.slice(0, 2) === 'en') return 3;
+    return 4;
+  };
+  const addOpt = (sel, value, label) => {
+    const o = document.createElement('option');
+    o.value = value;
+    o.textContent = label;
+    sel.appendChild(o);
+  };
+  const setChecked = (box, attr, value) => {
+    box.querySelectorAll('button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset[attr] === value)));
+  };
+
+  const buildVoiceUI = () => {
+    setChecked(styleChips, 'style', vstyle);
+    accentSel.textContent = '';
+    voiceSel.textContent = '';
+    childShift = false;
+
+    if (!voices.length) {
+      addOpt(accentSel, '', 'Any');
+      addOpt(voiceSel, '', 'System default');
+      accentSel.disabled = voiceSel.disabled = true;
+      noVoices.hidden = !ttsOK ? true : false;
+      voiceNote.hidden = true;
+      return;
+    }
+    noVoices.hidden = true;
+    accentSel.disabled = voiceSel.disabled = false;
+
+    const langs = [...new Set(voices.map((v) => v.lang))];
+    langs.sort((a, b) => (a.startsWith('en') ? 0 : 1) - (b.startsWith('en') ? 0 : 1) || accentLabel(a).localeCompare(accentLabel(b)));
+    addOpt(accentSel, '', 'All accents and languages');
+    langs.forEach((l) => addOpt(accentSel, l, accentLabel(l)));
+    if (!langs.includes(accent)) accent = '';
+    accentSel.value = accent;
+
+    const pool = voices.filter((v) => !accent || v.lang === accent);
+    let list = pool;
+    let note = '';
+    if (vstyle === 'female' || vstyle === 'male') {
+      const f = pool.filter((v) => gOf(v) === vstyle);
+      if (f.length) list = f;
+      else note = `No ${vstyle} voices found for this accent, so all voices are shown. Gender is guessed from the voice name.`;
+    } else if (vstyle === 'child') {
+      const f = pool.filter((v) => gOf(v) === 'child');
+      if (f.length) {
+        list = f;
+      } else {
+        const fem = pool.filter((v) => gOf(v) === 'female');
+        list = fem.length ? fem : pool;
+        childShift = true;
+        note = 'There is no child voice here, so a higher pitch is applied to the voice you pick.';
+      }
+    }
+    const sorted = [...list].sort((a, b) => rankVoice(a) - rankVoice(b) || Number(b.def) - Number(a.def) || a.name.localeCompare(b.name));
+    sorted.forEach((v) => addOpt(voiceSel, v.id, labelFor(v)));
+    const keep = sorted.find((v) => v.id === voiceId);
+    voiceSel.value = keep ? keep.id : sorted[0].id;
+    voiceId = voiceSel.value;
+    if (vsrc === 'app') voiceIdApp = voiceId; else voiceIdPhone = voiceId;
+    voiceNote.textContent = note;
+    voiceNote.hidden = !note;
+  };
+
+  let phoneVoices = [];
+  const loadPhoneVoices = async () => {
+    let list = [];
+    if (useNativeTTS) {
+      try {
+        const r = await nTTS.getSupportedVoices();
+        list = (r && r.voices ? r.voices : []).map((v, i) => ({
+          id: String(i), name: v.name || v.voiceURI || `Voice ${i + 1}`, lang: normLang(v.lang),
+          local: v.localService !== false, def: !!v.default, idx: i
+        }));
+      } catch (e) { list = []; }
+    } else if (webTTS) {
+      list = synth.getVoices().map((v) => ({ id: v.voiceURI, name: v.name, lang: normLang(v.lang), local: v.localService, def: v.default, obj: v }));
+    }
+    if (list.length === phoneVoices.length && list.every((v, i) => v.id === phoneVoices[i].id)) return false;
+    phoneVoices = list;
+    return true;
+  };
+
+  /* App voices: the Kokoro model's 28 English voices. Gender is known, not guessed. */
+  const APP_VOICES = [
+    ['af_heart', 'Heart', 'female', 'en-US'], ['af_alloy', 'Alloy', 'female', 'en-US'], ['af_aoede', 'Aoede', 'female', 'en-US'],
+    ['af_bella', 'Bella', 'female', 'en-US'], ['af_jessica', 'Jessica', 'female', 'en-US'], ['af_kore', 'Kore', 'female', 'en-US'],
+    ['af_nicole', 'Nicole', 'female', 'en-US'], ['af_nova', 'Nova', 'female', 'en-US'], ['af_river', 'River', 'female', 'en-US'],
+    ['af_sarah', 'Sarah', 'female', 'en-US'], ['af_sky', 'Sky', 'female', 'en-US'],
+    ['am_adam', 'Adam', 'male', 'en-US'], ['am_echo', 'Echo', 'male', 'en-US'], ['am_eric', 'Eric', 'male', 'en-US'],
+    ['am_fenrir', 'Fenrir', 'male', 'en-US'], ['am_liam', 'Liam', 'male', 'en-US'], ['am_michael', 'Michael', 'male', 'en-US'],
+    ['am_onyx', 'Onyx', 'male', 'en-US'], ['am_puck', 'Puck', 'male', 'en-US'], ['am_santa', 'Santa', 'male', 'en-US'],
+    ['bf_alice', 'Alice', 'female', 'en-GB'], ['bf_emma', 'Emma', 'female', 'en-GB'], ['bf_isabella', 'Isabella', 'female', 'en-GB'],
+    ['bf_lily', 'Lily', 'female', 'en-GB'],
+    ['bm_daniel', 'Daniel', 'male', 'en-GB'], ['bm_fable', 'Fable', 'male', 'en-GB'], ['bm_george', 'George', 'male', 'en-GB'],
+    ['bm_lewis', 'Lewis', 'male', 'en-GB']
+  ].map(([id, name, gender, lang]) => ({ id, name, gender, lang, local: true, def: id === 'af_heart', app: true }));
+
+  const applyVoices = () => {
+    voices = vsrc === 'app' ? APP_VOICES : phoneVoices;
+    voiceId = vsrc === 'app' ? voiceIdApp : voiceIdPhone;
+    setChecked(srcChips, 'src', vsrc);
+    $('unsupported').hidden = !(vsrc === 'phone' && !ttsOK);
+    buildVoiceUI();
+    updateEngineLine();
+  };
+  const loadVoices = async () => {
+    const changed = await loadPhoneVoices();
+    if (changed && vsrc === 'phone') applyVoices();
+  };
+
+  const currentVoice = () => voices.find((v) => v.id === voiceSel.value) || null;
+  const effPitch = () => (childShift ? Math.max(pitch, vsrc === 'app' ? 1.3 : 1.5) : pitch);
+
+  /* ---------- Speech engine ---------- */
+  let rangeCb = null;
+  let keepUtterance = null;
+  let keepTimer = 0;
+  const stopKeepAlive = () => { clearInterval(keepTimer); keepTimer = 0; };
+
+  const nativeSpeak = async (str, onWord) => {
+    const v = currentVoice();
+    rangeCb = onWord;
+    const opts = { text: str, lang: v ? v.lang : navLang, rate, pitch: effPitch(), volume: vol, category: 'playback' };
+    if (v && typeof v.idx === 'number') opts.voice = v.idx;
+    await nTTS.speak(opts);
+  };
+
+  const webSpeak = (str, onWord) => new Promise((resolve, reject) => {
+    const u = new SpeechSynthesisUtterance(str);
+    const v = currentVoice();
+    if (v && v.obj) { u.voice = v.obj; u.lang = v.obj.lang; }
+    u.rate = rate;
+    u.pitch = effPitch();
+    u.volume = vol;
+    u.onboundary = (e) => { if (e.name === 'word' || e.name === undefined) onWord(e.charIndex, e.charLength); };
+    u.onend = () => { stopKeepAlive(); resolve(); };
+    u.onerror = (e) => {
+      stopKeepAlive();
+      if (e.error === 'canceled' || e.error === 'interrupted') resolve();
+      else if (e.error === 'not-allowed') reject({ fatal: true, message: 'Your browser blocked speech. Tap Read aloud again.' });
+      else reject({ error: e.error });
+    };
+    keepUtterance = u;
+    if (v && v.obj && !v.obj.localService) {
+      /* Chrome cuts long online utterances after about 15 seconds; a pause and resume keeps them going. */
+      keepTimer = setInterval(() => { if (synth.speaking) { synth.pause(); synth.resume(); } }, 10000);
+    }
+    if (synth.speaking || synth.pending) { synth.cancel(); setTimeout(() => synth.speak(u), 80); } else { synth.speak(u); }
+  });
+
+  /* App voices: the speech model runs inside the page (src/kokoro-engine.js) and the audio plays through Web Audio. */
+  let actx = null;
+  let curSrc = null;
+  let cancelHl = null;
+  const appGen = new Map();
+  const getCtx = () => {
+    if (!actx) { const AC = window.AudioContext || window.webkitAudioContext; actx = new AC(); }
+    return actx;
+  };
+  /* Pitch is applied by playing the audio faster, so the model is asked for a slower voice to keep the overall speed right. */
+  const appParams = () => { const pf = effPitch(); return { pf, sp: Math.min(3, Math.max(0.3, rate / pf)) }; };
+  const requestAudio = (i, str) => {
+    const v = voiceSel.value || voiceIdApp;
+    const key = `${v}|${appParams().sp.toFixed(2)}|${str}`;
+    const hit = appGen.get(i);
+    if (hit && hit.key === key) return hit.p;
+    const p = window.KokoroEngine.generate(str, v, appParams().sp);
+    appGen.set(i, { key, p });
+    p.catch(() => { const h = appGen.get(i); if (h && h.p === p) appGen.delete(i); });
+    return p;
+  };
+  /* Prepare the next two pieces while the current one plays, so there is no wait between them. */
+  const prefetch = (from) => {
+    for (let k = from; k < Math.min(segs.length, from + 2); k++) requestAudio(k, text.slice(segs[k].start, segs[k].end));
+  };
+  const startHighlight = (ctx, t0, dur, str, onWord) => {
+    const tl = wordTimeline(str);
+    if (!tl.words.length) return;
+    let last = -1;
+    let raf = 0;
+    let dead = false;
+    const tick = () => {
+      if (dead) return;
+      const f = ((ctx.currentTime - t0) / dur) * tl.total;
+      if (f >= 0) {
+        const k = wordAt(tl, f, last);
+        if (k !== last) { last = k; onWord(tl.words[k].s, tl.words[k].l); }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    tick();
+    cancelHl = () => { dead = true; if (raf) cancelAnimationFrame(raf); };
+  };
+  const appSpeak = async (str, onWord, i, token) => {
+    if (!packInstalled) throw { fatal: true, message: 'Download the app voices first, or switch to Phone voices.' };
+    const ctx = getCtx();
+    if (ctx.state === 'suspended') { try { await ctx.resume(); } catch (e) { /* needs a tap */ } }
+    const slow = setTimeout(() => { if (token === runId) statusEl.textContent = 'Preparing voice…'; }, 400);
+    let audio;
+    try {
+      audio = await requestAudio(i, str);
+    } catch (e) {
+      throw { fatal: true, message: 'The app voice could not start. If the voices were cleared from storage, download them again.' };
+    } finally {
+      clearTimeout(slow);
+    }
+    if (token !== runId) return;
+    if (i >= 0) {
+      appGen.forEach((_, k) => { if (k >= 0 && k < i) appGen.delete(k); });
+      prefetch(i + 1);
+    }
+    updateStatus();
+    const buf = ctx.createBuffer(1, audio.samples.length, audio.rate);
+    buf.copyToChannel(audio.samples instanceof Float32Array ? audio.samples : Float32Array.from(audio.samples), 0);
+    const src = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    const pf = appParams().pf;
+    src.buffer = buf;
+    src.playbackRate.value = pf;
+    gain.gain.value = vol;
+    src.connect(gain);
+    gain.connect(ctx.destination);
+    return new Promise((resolve) => {
+      curSrc = src;
+      const t0 = ctx.currentTime + 0.05;
+      src.onended = () => {
+        if (curSrc === src) { curSrc = null; if (cancelHl) { cancelHl(); cancelHl = null; } }
+        resolve();
+      };
+      src.start(t0);
+      startHighlight(ctx, t0, buf.duration / pf, str, onWord);
+    });
+  };
+
+  const engine = {
+    speak(str, onWord, i, token) {
+      if (vsrc === 'app') return appSpeak(str, onWord, i, token);
+      return useNativeTTS ? nativeSpeak(str, onWord) : webSpeak(str, onWord);
+    },
+    stop() {
+      rangeCb = null;
+      stopKeepAlive();
+      if (cancelHl) { cancelHl(); cancelHl = null; }
+      try { if (curSrc) curSrc.stop(); } catch (e) { /* already ended */ }
+      curSrc = null;
+      try {
+        if (useNativeTTS) { const p = nTTS.stop(); if (p && p.catch) p.catch(() => {}); }
+        else if (webTTS) synth.cancel();
+      } catch (e) { /* nothing to stop */ }
+    },
+    busy() { return vsrc !== 'app' && !useNativeTTS && webTTS && (synth.speaking || synth.pending); }
+  };
+
+  if (nTTS && typeof nTTS.addListener === 'function') {
+    try {
+      const h = nTTS.addListener('onRangeStart', (e) => {
+        if (rangeCb && e) rangeCb(e.start || 0, Math.max(0, (e.end || 0) - (e.start || 0)));
+      });
+      if (h && h.catch) h.catch(() => {});
+    } catch (e) { /* word highlighting is optional */ }
+  }
+
+  /* ---------- Background, wake lock, lock-screen controls ---------- */
+  let bgActive = false;
+  let wl = null;
+  let wlPending = false;
+  const wakeOn = async () => {
+    if (wlPending || wl || !navigator.wakeLock) return;
+    wlPending = true;
+    try { wl = await navigator.wakeLock.request('screen'); } catch (e) { wl = null; }
+    wlPending = false;
+  };
+  const wakeOff = () => { try { if (wl) wl.release(); } catch (e) { /* already released */ } wl = null; };
+  const syncBackground = () => {
+    const wantBg = mode === 'playing' && keepBg.checked && !!nBG;
+    if (wantBg && !bgActive) {
+      bgActive = true;
+      (async () => {
+        try { await nBG.setSettings({ title: 'Read It Out', text: 'Reading aloud', hidden: false }); } catch (e) { /* optional */ }
+        try { await nBG.enable(); } catch (e) { /* plugin missing or refused */ }
+      })();
+    } else if (!wantBg && bgActive) {
+      bgActive = false;
+      (async () => { try { await nBG.disable(); } catch (e) { /* ignore */ } })();
+    }
+    const wantWake = mode === 'playing' && keepAwake.checked && !!navigator.wakeLock;
+    if (wantWake) wakeOn(); else if (wl) wakeOff();
+  };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && mode === 'playing') syncBackground(); });
+
+  let sessionSet = false;
+  const setupMediaSession = () => {
+    const ms = navigator.mediaSession;
+    if (!ms || sessionSet) return;
+    sessionSet = true;
+    try {
+      ms.metadata = new MediaMetadata({ title: 'Read It Out', artist: 'Reading aloud' });
+      ms.setActionHandler('play', () => { if (mode === 'paused') speakFrom(idx); else if (mode === 'idle') speakFrom(0); });
+      ms.setActionHandler('pause', () => { if (mode === 'playing') pause(); });
+      ms.setActionHandler('previoustrack', () => step(-1));
+      ms.setActionHandler('nexttrack', () => step(1));
+      ms.setActionHandler('stop', () => stop());
+    } catch (e) { /* not supported here */ }
+  };
+
+  /* ---------- UI state ---------- */
+  let listening = false;
+
+  const updateCount = () => {
+    const w = wordsIn(text);
+    countEl.textContent = plural(w, 'word');
+  };
+
+  const updateStatus = () => {
+    if (msg) { statusEl.textContent = msg; return; }
+    if (!canSpeak()) { statusEl.textContent = ''; return; }
+    if (listening) { statusEl.textContent = 'Listening. Your words are added to the text box.'; return; }
+    const total = segs.length;
+    const unit = UNITS[readBy];
+    if (!total) { statusEl.textContent = 'Add some text to begin.'; return; }
+    if (mode === 'idle') { statusEl.textContent = `${plural(total, unit)} · about ${fmt(remainingSeconds(0))} to read`; return; }
+    statusEl.textContent = `${mode === 'paused' ? 'Paused at' : 'Reading'} ${unit} ${idx + 1} of ${total} · about ${fmt(remainingSeconds(idx))} left`;
+  };
+
+  const setMode = (m) => {
+    mode = m;
+    txt.hidden = m !== 'idle';
+    reader.hidden = m === 'idle';
+    iPlay.hidden = m === 'playing';
+    iPause.hidden = m !== 'playing';
+    playLabel.textContent = m === 'playing' ? 'Pause' : m === 'paused' ? 'Resume' : 'Read aloud';
+    prev.disabled = next.disabled = stopBtn.disabled = m === 'idle';
+    openBtn.disabled = clearBtn.disabled = pasteBtn.disabled = m !== 'idle';
+    play.disabled = !canSpeak() || listening || (m === 'idle' && !segs.length);
+    micBtn.disabled = !sttOK || m !== 'idle';
+    previewBtn.disabled = !canSpeak() || m !== 'idle' || listening;
+    hint.hidden = !(m === 'idle' && text === SAMPLE);
+    if (navigator.mediaSession) { try { navigator.mediaSession.playbackState = m === 'playing' ? 'playing' : m === 'paused' ? 'paused' : 'none'; } catch (e) { /* ignore */ } }
+    syncBackground();
+    updateStatus();
+  };
+
+  const refresh = () => {
+    segs = segment(text, readBy, capFor());
+    updateCount();
+    setMode(mode);
+  };
+
+  const renderReader = () => {
+    reader.textContent = '';
+    segEls = [];
+    let pos = 0;
+    segs.forEach((s, i) => {
+      if (s.start > pos) reader.appendChild(document.createTextNode(text.slice(pos, s.start)));
+      const el = document.createElement('span');
+      el.className = 'seg';
+      el.dataset.i = String(i);
+      el.textContent = text.slice(s.start, s.end);
+      reader.appendChild(el);
+      segEls.push(el);
+      pos = s.end;
+    });
+    if (pos < text.length) reader.appendChild(document.createTextNode(text.slice(pos)));
+    reader.scrollTop = 0;
+  };
+
+  /* Smooth follow: the reading frame glides upward so the spoken text stays about a third of the way down.
+     Touching or scrolling the frame pauses the glide for a few seconds. */
+  const reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  let followTarget = null;
+  let scrollRaf = 0;
+  let scrollPos = 0;
+  let scrollLast = 0;
+  let userScrollUntil = 0;
+  ['wheel', 'touchstart', 'pointerdown'].forEach((n) => reader.addEventListener(n, () => { userScrollUntil = performance.now() + 4000; }, { passive: true }));
+  const followTick = (now) => {
+    scrollRaf = 0;
+    const el = followTarget;
+    if (!el || reader.hidden || mode === 'idle') return;
+    const dt = Math.min(0.1, scrollLast ? (now - scrollLast) / 1000 : 0.016);
+    scrollLast = now;
+    let want = 0;
+    if (now >= userScrollUntil) {
+      if (Math.abs(reader.scrollTop - scrollPos) > 2) scrollPos = reader.scrollTop;
+      const r = reader.getBoundingClientRect();
+      const b = el.getBoundingClientRect();
+      want = (b.top - r.top) - r.height * 0.33;
+      scrollPos += want * (reduceMotion ? 1 : 1 - Math.exp(-dt / 0.6));
+      reader.scrollTop = scrollPos;
+    }
+    if (mode === 'playing' || Math.abs(want) > 1) scrollRaf = requestAnimationFrame(followTick);
+  };
+  const ensureVisible = (el) => {
+    followTarget = el;
+    if (!scrollRaf) { scrollLast = 0; scrollRaf = requestAnimationFrame(followTick); }
+  };
+
+  const markSegment = (i) => {
+    segEls.forEach((el, j) => {
+      el.className = j < i ? 'seg done' : j === i ? 'seg active' : 'seg';
+      if (j !== i && el.firstElementChild) el.textContent = text.slice(segs[j].start, segs[j].end);
+    });
+    if (segEls[i]) ensureVisible(segEls[i]);
+    updateStatus();
+  };
+
+  const markWord = (i, ci, len) => {
+    const el = segEls[i];
+    if (!el || !segs[i]) return;
+    const raw = text.slice(segs[i].start, segs[i].end);
+    if (ci >= raw.length) return;
+    let e;
+    if (len > 0) e = ci + len;
+    else {
+      const off = raw.slice(ci).search(/\s/);
+      e = off < 0 ? raw.length : ci + off;
+    }
+    el.textContent = '';
+    const m = document.createElement('mark');
+    m.textContent = raw.slice(ci, e);
+    el.append(raw.slice(0, ci), m, raw.slice(e));
+    ensureVisible(m);
+  };
+
+  /* ---------- Player ---------- */
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const gapFor = (i) => {
+    const a = segs[i];
+    const b = segs[i + 1];
+    if (!b) return 0;
+    return /\n\s*\n/.test(text.slice(a.end, b.start)) ? pauseMs * 2 : pauseMs;
+  };
+
+  const finish = () => { idx = 0; msg = ''; appGen.clear(); setMode('idle'); };
+  const hardStop = (m) => { runId++; engine.stop(); appGen.clear(); idx = 0; msg = m || ''; setMode('idle'); };
+
+  const loop = async (token) => {
+    while (token === runId && idx < segs.length) {
+      const i = idx;
+      markSegment(i);
+      try {
+        await engine.speak(text.slice(segs[i].start, segs[i].end), (st, len) => { if (token === runId) markWord(i, st, len); }, i, token);
+      } catch (e) {
+        if (token !== runId) return;
+        if (e && e.fatal) { hardStop(e.message); return; }
+      }
+      if (token !== runId) return;
+      idx = i + 1;
+      if (idx < segs.length) {
+        const g = gapFor(i);
+        if (g > 0) await sleep(g);
+      }
+    }
+    if (token === runId) finish();
+  };
+
+  const speakFrom = (k) => {
+    if (!canSpeak() || !segs.length || listening) return;
+    if (vsrc === 'app') {
+      if (!packInstalled) {
+        msg = 'Download the app voices first, or switch to Phone voices.';
+        updateStatus();
+        pack.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+      const c = getCtx();
+      if (c.state === 'suspended') c.resume().catch(() => {});
+    }
+    if (mode === 'idle') renderReader();
+    const token = ++runId;
+    const wait = engine.busy();
+    engine.stop();
+    idx = Math.max(0, Math.min(k, segs.length - 1));
+    msg = '';
+    setMode('playing');
+    setupMediaSession();
+    if (wait) setTimeout(() => loop(token), 90); else loop(token);
+  };
+
+  const pause = () => { runId++; engine.stop(); setMode('paused'); };
+  const stop = () => { runId++; engine.stop(); appGen.clear(); idx = 0; msg = ''; setMode('idle'); };
+
+  const step = (d) => {
+    if (mode === 'idle' || !segs.length) return;
+    const k = Math.max(0, Math.min(segs.length - 1, idx + d));
+    if (mode === 'paused') { idx = k; markSegment(k); } else speakFrom(k);
+  };
+  const restartIfPlaying = () => { if (mode === 'playing') speakFrom(idx); };
+
+  const changeReadBy = (m) => {
+    if (m === readBy) return;
+    const active = mode !== 'idle';
+    const pos = active && segs[idx] ? segs[idx].start : 0;
+    readBy = m;
+    setChecked(byChips, 'by', readBy);
+    byNote.textContent = BY_NOTES[readBy];
+    segs = segment(text, readBy, capFor());
+    updateCount();
+    if (active) {
+      renderReader();
+      idx = Math.max(0, segs.findIndex((s) => s.end > pos));
+      if (mode === 'playing') speakFrom(idx); else { markSegment(idx); setMode(mode); }
+    } else {
+      setMode(mode);
+    }
+    save();
+  };
+
+  /* ---------- Listening (dictation) ---------- */
+  let wanted = false;
+  let partial = '';
+  let rec = null;
+
+  const showHeard = () => {
+    heard.hidden = !listening;
+    heard.textContent = partial || 'Listening…';
+  };
+  const appendTranscript = (t) => {
+    t = String(t || '').trim();
+    if (!t) return;
+    const atStart = !text || /[.!?\n]\s*$/.test(text);
+    const piece = atStart ? t.charAt(0).toUpperCase() + t.slice(1) : t;
+    text += (text && !/\s$/.test(text) ? ' ' : '') + piece;
+    txt.value = text;
+    txt.scrollTop = txt.scrollHeight;
+    refresh();
+    saveSoon();
+  };
+  const commitPartial = () => { if (partial) { appendTranscript(partial); partial = ''; } };
+  const setListening = (on) => {
+    listening = on;
+    if (!on) partial = '';
+    micLabel.textContent = on ? 'Stop listening' : 'Listen and transcribe';
+    micBtn.classList.toggle('on', on);
+    showHeard();
+    setMode(mode);
+  };
+  const failListening = (m) => { wanted = false; setListening(false); msg = m; updateStatus(); };
+
+  const nativeOpts = () => ({ language: dictLang, maxResults: 1, partialResults: true, popup: false });
+  const onNativeEnd = () => {
+    commitPartial();
+    if (!wanted) { setListening(false); return; }
+    setTimeout(() => {
+      if (!wanted) return;
+      const p = nSTT.start(nativeOpts());
+      if (p && p.catch) p.catch(() => failListening('Listening stopped. Tap the microphone to start again.'));
+    }, 350);
+  };
+  const startNative = async () => {
+    let perm = null;
+    try { perm = await nSTT.requestPermissions(); } catch (e) { perm = null; }
+    if (perm && perm.speechRecognition && perm.speechRecognition !== 'granted') {
+      throw new Error('Microphone permission was denied. Allow it in the phone settings for this app.');
+    }
+    const av = await nSTT.available();
+    if (av && av.available === false) throw new Error('This phone has no speech recognition service. Install or enable Google speech services.');
+    try { await nSTT.removeAllListeners(); } catch (e) { /* none yet */ }
+    const hs = [
+      nSTT.addListener('partialResults', (d) => { partial = (d && d.matches && d.matches[0]) || ''; showHeard(); }),
+      nSTT.addListener('listeningState', (d) => { if (d && d.status === 'stopped') onNativeEnd(); })
+    ];
+    try { await Promise.all(hs); } catch (e) { /* listeners still attach */ }
+    await nSTT.start(nativeOpts());
+  };
+  const startWeb = () => {
+    rec = new SR();
+    rec.lang = dictLang;
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.onresult = (e) => {
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const r = e.results[i];
+        if (r.isFinal) appendTranscript(r[0].transcript); else interim += r[0].transcript;
+      }
+      partial = interim;
+      showHeard();
+    };
+    rec.onerror = (e) => {
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') failListening('Microphone access was blocked. Allow it for this site and try again.');
+    };
+    rec.onend = () => {
+      if (!wanted) { setListening(false); return; }
+      try { rec.start(); } catch (err) { failListening('Listening stopped. Tap the microphone to start again.'); }
+    };
+    rec.start();
+  };
+
+  const startListening = async () => {
+    if (!sttOK || mode !== 'idle') return;
+    if (text === SAMPLE) { text = ''; txt.value = ''; refresh(); }
+    wanted = true;
+    msg = '';
+    try {
+      if (nSTT) await startNative(); else startWeb();
+      setListening(true);
+    } catch (e) {
+      failListening((e && e.message) || 'Could not start listening.');
+    }
+  };
+  const stopListening = async () => {
+    wanted = false;
+    try { if (nSTT) await nSTT.stop(); else if (rec) rec.stop(); } catch (e) { /* already stopped */ }
+    if (nSTT) commitPartial(); else partial = '';
+    setListening(false);
+  };
+
+  /* ---------- Wiring ---------- */
+  const showVals = () => {
+    pauseVal.textContent = `${pauseMs} ms`;
+    rateVal.textContent = `${rate.toFixed(1)}×`;
+    pitchVal.textContent = pitch.toFixed(1);
+    volVal.textContent = `${Math.round(vol * 100)}%`;
+  };
+
+  txt.value = text;
+  pauseIn.value = String(pauseMs);
+  rateIn.value = String(rate);
+  pitchIn.value = String(pitch);
+  volIn.value = String(vol);
+  setChecked(byChips, 'by', readBy);
+  byNote.textContent = BY_NOTES[readBy];
+  keepBg.checked = typeof prefs.keepBg === 'boolean' ? prefs.keepBg : true;
+  keepAwake.checked = !!prefs.keepAwake;
+  DICT_LANGS.forEach((d) => addOpt(dictSel, d[0], d[1]));
+  dictSel.value = DICT_LANGS.some((d) => d[0] === dictLang) ? dictLang : defaultDict;
+  dictLang = dictSel.value;
+  showVals();
+
+  pauseIn.addEventListener('input', () => { pauseMs = Number(pauseIn.value); showVals(); });
+  rateIn.addEventListener('input', () => { rate = Number(rateIn.value); showVals(); updateStatus(); });
+  pitchIn.addEventListener('input', () => { pitch = Number(pitchIn.value); showVals(); });
+  volIn.addEventListener('input', () => { vol = Number(volIn.value); showVals(); });
+  pauseIn.addEventListener('change', save);
+  [rateIn, pitchIn, volIn].forEach((el) => el.addEventListener('change', () => { save(); restartIfPlaying(); }));
+
+  styleChips.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-style]');
+    if (!b) return;
+    vstyle = b.dataset.style;
+    buildVoiceUI();
+    save();
+    restartIfPlaying();
+  });
+  accentSel.addEventListener('change', () => { accent = accentSel.value; buildVoiceUI(); save(); restartIfPlaying(); });
+  voiceSel.addEventListener('change', () => {
+    voiceId = voiceSel.value;
+    if (vsrc === 'app') voiceIdApp = voiceId; else voiceIdPhone = voiceId;
+    save();
+    restartIfPlaying();
+  });
+  byChips.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-by]');
+    if (b) changeReadBy(b.dataset.by);
+  });
+  dictSel.addEventListener('change', () => {
+    dictLang = dictSel.value;
+    save();
+    if (listening) { stopListening().then(startListening); }
+  });
+  keepBg.addEventListener('change', () => { save(); syncBackground(); });
+  keepAwake.addEventListener('change', () => { save(); syncBackground(); });
+
+  previewBtn.addEventListener('click', async () => {
+    if (!canSpeak() || mode !== 'idle' || listening) return;
+    if (vsrc === 'app') {
+      if (!packInstalled) {
+        msg = 'Download the app voices first, or switch to Phone voices.';
+        updateStatus();
+        pack.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+      const c = getCtx();
+      if (c.state === 'suspended') c.resume().catch(() => {});
+    }
+    engine.stop();
+    try { await engine.speak(PREVIEW_LINE, () => {}, -1, runId); } catch (e) { if (e && e.message) { msg = e.message; updateStatus(); } }
+  });
+
+  txt.addEventListener('input', () => { text = txt.value; msg = ''; refresh(); saveSoon(); });
+
+  pasteBtn.addEventListener('click', async () => {
+    try {
+      const t = await navigator.clipboard.readText();
+      if (!t) { msg = 'The clipboard is empty.'; updateStatus(); return; }
+      if (text === SAMPLE) { text = t; } else {
+        const a = txt.selectionStart == null ? text.length : txt.selectionStart;
+        const b = txt.selectionEnd == null ? text.length : txt.selectionEnd;
+        text = text.slice(0, a) + t + text.slice(b);
+      }
+      txt.value = text;
+      msg = '';
+      refresh();
+      save();
+    } catch (e) {
+      msg = 'Paste was blocked. Press and hold inside the text box and choose Paste.';
+      updateStatus();
+    }
+  });
+  clearBtn.addEventListener('click', () => { text = ''; txt.value = ''; msg = ''; refresh(); save(); txt.focus(); });
+  openBtn.addEventListener('click', () => fileIn.click());
+  fileIn.addEventListener('change', () => {
+    const f = fileIn.files && fileIn.files[0];
+    fileIn.value = '';
+    if (!f) return;
+    if (f.size > 2 * 1024 * 1024) { msg = 'That file is over 2 MB. Open a shorter text file.'; updateStatus(); return; }
+    const fr = new FileReader();
+    fr.onload = () => { text = String(fr.result || ''); txt.value = text; msg = ''; refresh(); save(); };
+    fr.onerror = () => { msg = 'Could not read that file.'; updateStatus(); };
+    fr.readAsText(f);
+  });
+
+  play.addEventListener('click', () => {
+    if (mode === 'idle') speakFrom(0);
+    else if (mode === 'playing') pause();
+    else speakFrom(idx);
+  });
+  stopBtn.addEventListener('click', stop);
+  prev.addEventListener('click', () => step(-1));
+  next.addEventListener('click', () => step(1));
+  reader.addEventListener('click', (e) => {
+    const el = e.target.closest ? e.target.closest('.seg') : null;
+    if (el) speakFrom(Number(el.dataset.i));
+  });
+  micBtn.addEventListener('click', () => { if (listening) stopListening(); else startListening(); });
+
+  if (!native) window.addEventListener('pagehide', () => { if (webTTS) synth.cancel(); });
+
+  /* ---------- Start ---------- */
+  /* The unsupported notice is handled in applyVoices. */
+  if (!nBG) {
+    keepBg.disabled = true;
+    keepBg.checked = false;
+    bgNote.textContent = native
+      ? 'The background plugin is not installed in this build. See the README, step 2.'
+      : 'Works in the Android app. A browser pauses speech when the screen locks.';
+  } else {
+    bgNote.textContent = 'Shows a notification while reading so Android keeps the app running.';
+  }
+  if (!navigator.wakeLock) { keepAwake.disabled = true; keepAwake.checked = false; }
+  micBtn.title = sttOK ? '' : 'Dictation is not available here';
+  const updateEngineLine = () => {
+    const speech = vsrc === 'app' ? 'app voices, on this device' : useNativeTTS ? 'Android engine' : webTTS ? 'browser' : 'not available';
+    engineLine.textContent = `Speech: ${speech} · Listening: ${nSTT ? 'Android engine' : SR ? 'browser' : 'not available'}`;
+  };
+
+  /* ---------- App voices: download and manage ---------- */
+  let packBusy = false;
+  let packErr = '';
+  let engineWait = true;
+  const warm = () => { try { window.KokoroEngine.load().catch(() => {}); } catch (e) { /* engine missing */ } };
+  const updatePack = () => {
+    const have = !!window.KokoroEngine;
+    packBtn.hidden = !have || packInstalled || packBusy;
+    packDel.hidden = !(have && packInstalled && !packBusy);
+    packBar.hidden = !packBusy;
+    packBtn.textContent = packErr ? 'Try again' : 'Download app voices';
+    if (packBusy) return;
+    if (!have) packText.textContent = engineWait ? 'Checking for app voices…' : 'App voices are not included in this copy of the page. Build the Android app with npm run build (see the README) to get them.';
+    else if (packInstalled) packText.textContent = 'App voices are installed. They work without internet.';
+    else packText.textContent = packErr || 'App voices sound smoother and work without internet. Download them once (about 110 MB, best on Wi-Fi).';
+  };
+
+  packBtn.addEventListener('click', async () => {
+    if (packBusy || !window.KokoroEngine) return;
+    packBusy = true;
+    packErr = '';
+    packBar.value = 0;
+    packText.textContent = 'Starting download…';
+    updatePack();
+    try {
+      await window.KokoroEngine.install(APP_VOICES.map((v) => v.id), (p) => {
+        if (p.phase === 'model') {
+          const f = p.fraction == null ? 0 : p.fraction;
+          packBar.value = f * 80;
+          packText.textContent = `Downloading the voice model… ${Math.round(f * 100)}%`;
+        } else {
+          packBar.value = 80 + (p.done / p.total) * 20;
+          packText.textContent = `Preparing voices… ${p.done} of ${p.total}`;
+        }
+      });
+      packInstalled = true;
+      try { localStorage.setItem('readitout.pack', '1'); } catch (e) { /* storage unavailable */ }
+      vsrc = 'app';
+      applyVoices();
+      refresh();
+      save();
+    } catch (e) {
+      packErr = 'The download did not finish. Check your connection and try again.';
+    }
+    packBusy = false;
+    updatePack();
+  });
+
+  packDel.addEventListener('click', async () => {
+    if (packBusy || !window.KokoroEngine) return;
+    if (mode !== 'idle') stop();
+    try { await window.KokoroEngine.remove(); } catch (e) { /* nothing to remove */ }
+    packInstalled = false;
+    try { localStorage.removeItem('readitout.pack'); } catch (e) { /* storage unavailable */ }
+    if (vsrc === 'app') { vsrc = 'phone'; applyVoices(); refresh(); }
+    save();
+    updatePack();
+  });
+
+  srcChips.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-src]');
+    if (!b || b.dataset.src === vsrc) return;
+    if (mode !== 'idle') stop();
+    vsrc = b.dataset.src;
+    msg = '';
+    applyVoices();
+    refresh();
+    save();
+    if (vsrc === 'app' && packInstalled && window.KokoroEngine) warm();
+  });
+
+  window.addEventListener('kokoro-engine-ready', () => {
+    engineWait = false;
+    updatePack();
+    setMode(mode);
+    if (vsrc === 'app' && packInstalled) warm();
+  });
+  setTimeout(() => {
+    if (!window.KokoroEngine) { engineWait = false; updatePack(); setMode(mode); }
+  }, 3000);
+
+  applyVoices();
+  updatePack();
+  loadVoices();
+  if (webTTS && !useNativeTTS) {
+    synth.onvoiceschanged = loadVoices;
+    setTimeout(loadVoices, 400);
+    setTimeout(loadVoices, 1500);
+  }
+  refresh();
+})();
+</script>
+<script type="module" src="kokoro-engine.js"></script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+{
+  "name": "read-it-out",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Read text aloud, dictate to text, keep reading in the background. Includes app voices that run on the device.",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "sync": "npm run build && cap sync android",
+    "open": "cap open android"
+  },
+  "dependencies": {
+    "@anuradev/capacitor-background-mode": "latest",
+    "@capacitor-community/speech-recognition": "latest",
+    "@capacitor-community/text-to-speech": "latest",
+    "@capacitor/android": "latest",
+    "@capacitor/core": "latest",
+    "@huggingface/transformers": "^3.5.1",
+    "kokoro-js": "^1.2.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "latest",
+    "esbuild": "latest"
+  },
+  "overrides": {
+    "@huggingface/transformers": "$@huggingface/transformers"
+  }
+}

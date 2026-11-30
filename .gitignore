@@ -1,0 +1,5 @@
+node_modules/
+android/
+www/ort/
+www/kokoro-engine.js
+.DS_Store
