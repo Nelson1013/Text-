@@ -75,6 +75,13 @@ jobs:
           print(s)
           EOF
 
+      - name: Patch plugins for the newer Android Gradle plugin
+        run: |
+          for f in $(grep -rl "proguard-android.txt" node_modules/@anuradev node_modules/@capacitor-community --include=build.gradle 2>/dev/null); do
+            echo "patching $f"
+            sed -i "s/proguard-android\.txt/proguard-android-optimize.txt/g" "$f"
+          done
+
       - name: Sync web files into the Android project
         run: npx cap sync android
 
