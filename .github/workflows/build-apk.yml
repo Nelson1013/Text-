@@ -32,7 +32,17 @@ jobs:
           ls "$ANDROID_HOME/licenses" || true
 
       - name: Install packages
-        run: npm install --legacy-peer-deps
+        run: |
+          npm config set fetch-retries 5
+          npm config set fetch-retry-mintimeout 4000
+          for i in 1 2 3; do
+            npm install --legacy-peer-deps --ignore-scripts --no-audit --no-fund && exit 0
+            echo "npm install failed (attempt $i), retrying"
+            npm cache clean --force || true
+            rm -rf node_modules
+            sleep 5
+          done
+          exit 1
 
       - name: Build app voices engine
         id: voices
