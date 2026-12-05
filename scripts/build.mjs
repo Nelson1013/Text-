@@ -16,17 +16,12 @@ const stubNodeModules = {
   }
 };
 
-await build({
-  entryPoints: ['src/kokoro-engine.js'],
-  bundle: true,
-  format: 'esm',
-  platform: 'browser',
-  target: 'es2020',
-  minify: true,
-  plugins: [stubNodeModules],
-  outfile: 'www/kokoro-engine.js',
-  logLevel: 'info'
-});
+const common = { bundle: true, format: 'esm', platform: 'browser', target: 'es2020', minify: true, logLevel: 'info' };
+
+/* The speech model runs in a background worker, so the screen never freezes. */
+await build({ ...common, entryPoints: ['src/kokoro-worker.js'], plugins: [stubNodeModules], outfile: 'www/kokoro-worker.js' });
+/* The small page-side proxy that talks to the worker. */
+await build({ ...common, entryPoints: ['src/kokoro-engine.js'], outfile: 'www/kokoro-engine.js' });
 
 const candidates = [
   'node_modules/onnxruntime-web/dist',

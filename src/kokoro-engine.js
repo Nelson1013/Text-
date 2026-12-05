@@ -1,88 +1,47 @@
 /*
- * App voices for Read It Out: the Kokoro speech model running on the device.
- * Bundled by scripts/build.mjs into www/kokoro-engine.js.
- * Exposes window.KokoroEngine for the page script and announces itself with a
- * "kokoro-engine-ready" event.
+ * App voices for Read It Out (page side). The speech model itself lives in
+ * kokoro-worker.js on a background thread, so the screen stays responsive.
+ * Exposes window.KokoroEngine and announces itself with "kokoro-engine-ready".
  */
-import { KokoroTTS } from 'kokoro-js';
-import { env } from '@huggingface/transformers';
+let worker = null;
+let loaded = false;
+let nextId = 1;
+const pending = new Map();
 
-const MODEL_ID = 'onnx-community/Kokoro-82M-v1.0-ONNX';
-const VOICE_CACHE = 'readitout-voices-v1';
-
-/* Run the speech runtime from files shipped inside the app, never from a CDN. */
-try {
-  env.backends.onnx.wasm.wasmPaths = new URL('./ort/', document.baseURI).href;
-  env.backends.onnx.wasm.numThreads = 1;
-  env.backends.onnx.wasm.proxy = false;
-  env.allowLocalModels = false;
-} catch (e) {
-  console.warn('Could not configure the speech runtime', e);
-}
-
-/* Keep each voice file in our own cache so voices keep working offline. */
-const realFetch = window.fetch.bind(window);
-window.fetch = async (input, init) => {
-  const url = typeof input === 'string' ? input : (input && input.url) || '';
-  if (/\/voices\/[^/?]+\.bin(\?|$)/.test(url)) {
-    try {
-      const cache = await caches.open(VOICE_CACHE);
-      const hit = await cache.match(url);
-      if (hit) return hit;
-      const res = await realFetch(input, init);
-      if (res && res.ok) {
-        try { await cache.put(url, res.clone()); } catch (e) { /* cache is optional */ }
-      }
-      return res;
-    } catch (e) {
-      return realFetch(input, init);
-    }
-  }
-  return realFetch(input, init);
+const start = () => {
+  if (worker) return worker;
+  worker = new Worker(new URL('./kokoro-worker.js', document.baseURI).href, { type: 'module' });
+  worker.onmessage = (ev) => {
+    const m = ev.data;
+    const p = pending.get(m.id);
+    if (!p) return;
+    if (m.progress !== undefined) { if (p.onProgress) p.onProgress(m.progress); return; }
+    pending.delete(m.id);
+    if (m.error) p.reject(new Error(m.error)); else p.resolve(m);
+  };
+  const fail = (msg) => {
+    pending.forEach((p) => p.reject(new Error(msg)));
+    pending.clear();
+    worker = null;
+    loaded = false;
+  };
+  worker.onerror = (e) => fail('The app voices could not start' + (e && e.message ? ': ' + e.message : ''));
+  worker.onmessageerror = () => fail('The app voices sent an unreadable message');
+  return worker;
 };
 
-let tts = null;
-let loading = null;
-let chain = Promise.resolve();
+const call = (msg, onProgress, transfer) => new Promise((resolve, reject) => {
+  const id = nextId++;
+  pending.set(id, { resolve, reject, onProgress });
+  try { start().postMessage(Object.assign({ id }, msg), transfer || []); } catch (e) { pending.delete(id); reject(e); }
+});
 
-/* Load the model into memory. The first call downloads it; later calls read it from the browser cache. */
-const load = (onProgress) => {
-  if (tts) return Promise.resolve(tts);
-  if (loading) return loading;
-  const files = new Map();
-  const progress = (p) => {
-    if (!onProgress || !p) return;
-    if (p.file && typeof p.total === 'number' && p.total > 0 && (p.status === 'progress' || p.status === 'download')) {
-      files.set(p.file, { l: p.loaded || 0, t: p.total });
-    }
-    if (p.status === 'done' && p.file && files.has(p.file)) {
-      const f = files.get(p.file);
-      f.l = f.t;
-    }
-    let l = 0;
-    let t = 0;
-    files.forEach((f) => { l += f.l; t += f.t; });
-    onProgress(t > 0 ? l / t : null);
-  };
-  loading = KokoroTTS.from_pretrained(MODEL_ID, { dtype: 'q8', device: 'wasm', progress_callback: progress })
-    .then((m) => { tts = m; return m; })
-    .finally(() => { loading = null; });
-  return loading;
-};
+const load = (onProgress) => call({ cmd: 'load' }, onProgress).then(() => { loaded = true; });
 
-/* Turn text into audio samples. Calls run one at a time because the model cannot run two at once. */
-const generate = (text, voice, speed) => {
-  const run = async () => {
-    const model = await load();
-    const out = await model.generate(text, { voice, speed });
-    const samples = out.audio || out.data;
-    const rate = out.sampling_rate || out.sampleRate || 24000;
-    if (!samples || !samples.length) throw new Error('No audio was produced');
-    return { samples, rate };
-  };
-  const p = chain.then(run);
-  chain = p.catch(() => {});
-  return p;
+const generate = async (text, voice, speed) => {
+  const r = await call({ cmd: 'generate', text, voice, speed });
+  loaded = true;
+  return { samples: r.samples, rate: r.rate };
 };
 
 /* Download the model, then touch every voice once so each voice file is cached for offline use. */
@@ -99,15 +58,10 @@ const install = async (voiceIds, onProgress) => {
 };
 
 const remove = async () => {
-  tts = null;
-  loading = null;
-  try {
-    const keys = await caches.keys();
-    await Promise.all(
-      keys.filter((k) => k === VOICE_CACHE || /transformers|kokoro/i.test(k)).map((k) => caches.delete(k))
-    );
-  } catch (e) { /* nothing cached */ }
+  try { await call({ cmd: 'remove' }); } catch (e) { /* nothing to remove */ }
+  if (worker) { worker.terminate(); worker = null; }
+  loaded = false;
 };
 
-window.KokoroEngine = { install, load, generate, remove, isLoaded: () => !!tts };
+window.KokoroEngine = { install, load, generate, remove, isLoaded: () => loaded };
 window.dispatchEvent(new Event('kokoro-engine-ready'));
