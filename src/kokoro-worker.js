@@ -8,6 +8,11 @@ import { env } from '@huggingface/transformers';
 const MODEL_ID = 'onnx-community/Kokoro-82M-v1.0-ONNX';
 const VOICE_CACHE = 'readitout-voices-v1';
 
+const say = (s) => { try { self.postMessage({ id: -1, log: s }); } catch (e) { /* ignore */ } };
+self.addEventListener('error', (e) => say('error: ' + (e.message || e)));
+self.addEventListener('unhandledrejection', (e) => say('rejected: ' + ((e.reason && e.reason.message) || e.reason)));
+say('worker started');
+
 /* Run the speech runtime from files shipped inside the app, never from a CDN. */
 try {
   env.backends.onnx.wasm.wasmPaths = new URL('./ort/', self.location.href).href;
@@ -15,7 +20,7 @@ try {
   env.backends.onnx.wasm.proxy = false;
   env.allowLocalModels = false;
 } catch (e) {
-  console.warn('Could not configure the speech runtime', e);
+  say('runtime setup failed: ' + (e && e.message));
 }
 
 /* Keep each voice file in our own cache so voices keep working offline. */
@@ -61,9 +66,11 @@ const load = (onProgress) => {
     let t = 0;
     files.forEach((f) => { l += f.l; t += f.t; });
     onProgress(t > 0 ? l / t : null);
+    if (t > 0) say('downloading model ' + Math.round((l / t) * 100) + '%');
   };
+  say('loading model');
   loading = KokoroTTS.from_pretrained(MODEL_ID, { dtype: 'q8', device: 'wasm', progress_callback: progress })
-    .then((m) => { tts = m; return m; })
+    .then((m) => { tts = m; say('model ready'); return m; })
     .finally(() => { loading = null; });
   return loading;
 };
@@ -72,6 +79,7 @@ const load = (onProgress) => {
 const generate = (text, voice, speed) => {
   const run = async () => {
     const model = await load();
+    say('speaking');
     const out = await model.generate(text, { voice, speed });
     const samples = out.audio || out.data;
     const rate = out.sampling_rate || out.sampleRate || 24000;

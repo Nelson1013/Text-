@@ -7,12 +7,15 @@ let worker = null;
 let loaded = false;
 let nextId = 1;
 const pending = new Map();
+let stage = 'not started';
+const TIMEOUT_MS = 150000;
 
 const start = () => {
   if (worker) return worker;
   worker = new Worker(new URL('./kokoro-worker.js', document.baseURI).href, { type: 'module' });
   worker.onmessage = (ev) => {
     const m = ev.data;
+    if (m.id === -1) { stage = m.log; return; }
     const p = pending.get(m.id);
     if (!p) return;
     if (m.progress !== undefined) { if (p.onProgress) p.onProgress(m.progress); return; }
@@ -32,7 +35,10 @@ const start = () => {
 
 const call = (msg, onProgress, transfer) => new Promise((resolve, reject) => {
   const id = nextId++;
-  pending.set(id, { resolve, reject, onProgress });
+  const timer = setTimeout(() => {
+    if (pending.delete(id)) reject(new Error('timed out while: ' + stage));
+  }, TIMEOUT_MS);
+  pending.set(id, { resolve: (v) => { clearTimeout(timer); resolve(v); }, reject: (e) => { clearTimeout(timer); reject(e); }, onProgress });
   try { start().postMessage(Object.assign({ id }, msg), transfer || []); } catch (e) { pending.delete(id); reject(e); }
 });
 
@@ -63,5 +69,5 @@ const remove = async () => {
   loaded = false;
 };
 
-window.KokoroEngine = { install, load, generate, remove, isLoaded: () => loaded };
+window.KokoroEngine = { install, load, generate, remove, isLoaded: () => loaded, stage: () => stage };
 window.dispatchEvent(new Event('kokoro-engine-ready'));

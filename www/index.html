@@ -720,14 +720,24 @@ progress { width: 100%; height: 10px; accent-color: var(--accent); }
     if (!packInstalled) throw { fatal: true, message: 'Download the app voices first, or switch to Phone voices.' };
     const ctx = getCtx();
     if (ctx.state === 'suspended') { try { await ctx.resume(); } catch (e) { /* needs a tap */ } }
-    const slow = setTimeout(() => { if (token === runId) statusEl.textContent = 'Preparing voice…'; }, 400);
+    const stageText = () => {
+      let s = ''; try { s = window.KokoroEngine.stage ? window.KokoroEngine.stage() : ''; } catch (e) { /* none */ }
+      return 'Preparing voice…' + (s ? ' (' + s + ')' : '');
+    };
+    let ticker = 0;
+    const slow = setTimeout(() => {
+      if (token !== runId) return;
+      statusEl.textContent = stageText();
+      ticker = setInterval(() => { if (token === runId) statusEl.textContent = stageText(); }, 700);
+    }, 400);
     let audio;
     try {
       audio = await requestAudio(i, str);
     } catch (e) {
-      throw { fatal: true, message: 'The app voice could not start. If the voices were cleared from storage, download them again.' };
+      throw { fatal: true, message: 'The app voice could not start' + (e && e.message ? ' (' + e.message + ')' : '') + '. If the voices were cleared from storage, download them again.' };
     } finally {
       clearTimeout(slow);
+      if (ticker) clearInterval(ticker);
     }
     if (token !== runId) return;
     if (i >= 0) {
