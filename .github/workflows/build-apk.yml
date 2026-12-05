@@ -80,7 +80,18 @@ jobs:
 
       - name: Build debug APK
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon
+        run: |
+          set +e
+          ./gradlew assembleDebug --no-daemon --stacktrace > gradle.log 2>&1
+          code=$?
+          if [ $code -ne 0 ]; then
+            msg="$(grep -m1 -A12 'What went wrong' gradle.log | tr '\n' ' ' | cut -c1-900)"
+            echo "::error title=Gradle build failed::$msg"
+            grep -n -E "error:|Caused by|Could not|not found|license|SDK" gradle.log | head -30 | sed 's/^/  /'
+            echo "---- last 60 lines ----"
+            tail -60 gradle.log
+          fi
+          exit $code
 
       - uses: actions/upload-artifact@v4
         with:
